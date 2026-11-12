@@ -98,8 +98,11 @@ forced power-off makes the next boot replay the journal on the same slow disk (3
 NVMe, or a different external SSD.
 
 Disk looks bad → check the SSD's health (temperature, wear, error counts):
-`nix shell nixpkgs#smartmontools -c sudo smartctl -a /dev/sda`. Also try another
-USB-C port, no hub, and feel whether the SSD is hot.
+`nix shell nixpkgs#smartmontools -c sudo smartctl -a -d sat /dev/sda`. The `-d sat` is
+needed: without it smartctl stops at "Unknown USB bridge [0x090c:0x2320]" (the SSD's
+SM2320 controller is not in its database; `-d sat` is what works for other SM2320 drives,
+not yet confirmed on this one). Also try another USB-C port, no hub, and feel
+whether the SSD is hot.
 
 Disk looks fine but the screen stutters → graphics. Caveat: the kernel worker
 `kworker/…+i915_flip` also shows state `D` for a moment during every normal
