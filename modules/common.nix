@@ -218,17 +218,22 @@
   # killer acts. zram = swap on a compressed RAM disk — no partition, nothing
   # written to the SSD. Idle pages compress ~3:1, so 30 GB acts like ~40 GB.
   zramSwap.enable = true;   # zstd, holds up to 50 % of RAM (uncompressed)
-  # When RAM *and* swap are both under 10 % free, earlyoom kills the worst
-  # offender — normally a Chrome tab or VS Code renderer (they carry
-  # oom_score_adj 300) — logs it (journalctl -u earlyoom) and shows a desktop
-  # notification. --avoid lowers the score of the desktop itself (names as in
-  # /proc/PID/comm; `.?` covers NixOS wrappers like ".awesome-wrappe"; no
-  # backslashes because the args pass through a systemd Environment= line).
+  # When RAM *and* swap are both under 10 % free, earlyoom kills the process
+  # holding the most RAM (--sort-by-rss), logs it (journalctl -u earlyoom) and
+  # shows a desktop notification. Its default, the kernel's OOM score, went
+  # wrong on 2026-11-25: Chrome/VS Code renderers (oom_score_adj 300) and tray
+  # applets (200) outrank any multi-GB process with 0, so it closed 20 small
+  # things and freed nothing. --ignore keeps the desktop itself out of the
+  # choice (names as in /proc/PID/comm; `.?` covers NixOS wrappers like
+  # ".awesome-wrappe"; no backslashes because the args pass through a systemd
+  # Environment= line). Not --avoid: with --sort-by-rss it subtracts 3 GiB from
+  # the size, and a negative size falls back to comparing OOM scores.
   services.earlyoom = {
     enable = true;
     enableNotifications = true;
     extraArgs = [
-      "--avoid"
+      "--sort-by-rss"
+      "--ignore"
       "^(X|Xorg|.?awesome.*|picom|.?[Hh]yprland.*|niri|sddm.*|systemd.*|keyd|pipewire.*|wireplumber|dbus-.*)$"
     ];
   };

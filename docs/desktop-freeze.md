@@ -213,7 +213,7 @@ one run: `PICOM_LOG_LEVEL=debug ~/.config/awesome/scripts/picom-restart.sh`.
 | 2026-10-08 ~21:26 | Total freeze, power held. | **Out of memory.** journald "Under memory pressure", libinput "your system is too slow", Awesome main loop 6.4 s, InnoDB memory-pressure event — then nothing. No swap, so the kernel thrashed instead of killing a process. The process using the memory is not identifiable from the logs. |
 | 2026-10-14 ~20:30 (SomeWM, 3 min after boot) | Extremely slow, hangs every ~30 s; first time since the Sensor Hub fix. | **Disk stalls on the USB root SSD**: iowait 49 %, IO pressure full avg60 66 %, `flush-8:0` blocked, small writes stuck 2–3 s with nothing moving, ~29 s apart. No USB/UAS errors, TRIM fine, 47 % full; reads fast (900 MB/s), small sync writes slow (18 ms). Calm again 16 min after boot. `i915_flip` sampling was inconclusive (see caveat above). **No change made** — decision: measure live next time. SMART was read on 2026-11-12: healthy. |
 | 2026-11-12 15:50–16:00 (Awesome) | After weeks without trouble: everything took minutes right after login; power held twice (shutdown also crawled). The next boot was slow too, then normal. | **Same USB-SSD slow phase, ~10 min, spanning a reboot.** No USB/UAS/I/O errors, no memory pressure, no trim/gc/rebuild that day (last 11-09). Bad boot: log gaps of 10–20 s, Awesome main loop 2.3 s. Next boot: ext4 journal replay took **38 s** (normally ~1 s), initrd 46.6 s, writes avg 78 ms since boot; ESP dirty bit auto-fixed. By 16:03 the disk was fast again (100 dsync writes 0.08 s, 423 MB/s direct write). So the drive itself stalls for minutes regardless of software; the forced power-off only added the journal replay. SMART read that evening: healthy (baseline above). |
-| 2026-11-25 15:40–15:44 (laptop, Awesome) | Very slow; Chrome tabs, VS Code windows, Claude sessions and the tray icons closed one after another, memory still full. Restarted. | **Out of memory, and earlyoom killed the wrong things.** Available RAM 3 %, zram swap 90 % full (14.3 of 15.8 GB). The VS Code process tree (all windows, their Claude sessions and what those start) peaked at 27.2 GB RAM + 12.1 GB swap after 6 h. Trigger: a Claude session in pagoda-monorepo started the whole test suite (`yarn test` = `turbo run test`, 24 tasks) at 15:38; first kill 15:40:35. The same run takes 60 s without trouble on a fresh boot, so memory was already nearly full; **what held it is unknown** (nothing records memory per process). earlyoom sent 20 SIGTERMs in 3 min, all to small processes: Chrome/VS Code renderers (`oom_score_adj` 300), then GPU processes, nm-applet, blueman, udiskie (200); together about 2 GB. Claude, the extension hosts and everything they start have 0, so the test workers were never chosen. The new project opened at 15:25 (proasync-gambling) ran only small commands before the first kill. No config change yet; see "Known weakness" below. |
+| 2026-11-25 15:40–15:44 (laptop, Awesome) | Very slow; Chrome tabs, VS Code windows, Claude sessions and the tray icons closed one after another, memory still full. Restarted. | **Out of memory, and earlyoom killed the wrong things.** Available RAM 3 %, zram swap 90 % full (14.3 of 15.8 GB). The VS Code process tree (all windows, their Claude sessions and what those start) peaked at 27.2 GB RAM + 12.1 GB swap after 6 h. Trigger: a Claude session in pagoda-monorepo started the whole test suite (`yarn test` = `turbo run test`, 24 tasks) at 15:38; first kill 15:40:35. The same run takes 60 s without trouble on a fresh boot, so memory was already nearly full; **what held it is unknown** (nothing records memory per process). earlyoom sent 20 SIGTERMs in 3 min, all to small processes: Chrome/VS Code renderers (`oom_score_adj` 300), then GPU processes, nm-applet, blueman, udiskie (200); together about 2 GB. Claude, the extension hosts and everything they start have 0, so the test workers were never chosen. The new project opened at 15:25 (proasync-gambling) ran only small commands before the first kill. Fixed the same day: earlyoom now kills the largest process (see below). |
 | 2026-10-19 to 21 (work-desktop, SomeWM) | Very slow after the screens woke; windows piled up on one monitor. | **The monitors drop out when they sleep** (DP and HDMI, several times a day): Wayland removes the screen and moves its windows. Each return added another now-playing widget timer for the dead screen: ~66 after a few days, ~33 `playerctl` a second. Fixed: the timer stops with its screen (theme.lua), screen-restore.lua moves windows back. |
 | 2026-10-23 ~09:09 (work-desktop, SomeWM) | Coming back in the morning, moving the mouse: session gone, back at the login screen, every window closed. | **SomeWM crashed** (SIGABRT) while wlroots removed DVI-D-1, which had disconnected as the monitors woke: `wlr_output_finish: Assertion wl_list_empty(&output->events.bind.listener_list)` (a SomeWM bug, not fixed in newer release/1.4 commits). Fix: the monitor ports are forced connected (`video=…:e` in `hosts/work-desktop/configuration.nix`), so monitors no longer drop out. |
 | 2026-11-04 and 11-06 (work-desktop, SomeWM) | After the screens had been off (no sleep or hibernation), the middle monitor stayed black; the other two woke. | **Side effect of the forced ports**: a forced DisplayPort port sends a sleeping monitor nothing (see "One monitor stays black" above). Mode set, monitor power button, amdgpu `trigger_hotplug` and replugging the adapter did not help; a reboot did. Fix: idle screen-off leaves DP-1 on. |
@@ -227,19 +227,21 @@ Set in `modules/common.nix`, all hosts:
   laptop's 30 GB acts like roughly 40 GB, and memory filling up degrades
   gradually instead of thrashing. `zramctl` / `swapon --show` show it.
 - **`services.earlyoom`** — when available RAM *and* free swap are both under
-  10 %, kills the process with the highest OOM score. Chrome tabs and VS Code
-  renderers carry `oom_score_adj` 300, so it is normally one tab ("Aw,
-  Snap!"), not the session; the desktop (X, Awesome, picom, sddm, systemd,
-  PipeWire, …) is on its `--avoid` list. Each kill shows a desktop
-  notification and is logged: `journalctl -u earlyoom`.
+  10 %, kills the process holding the most RAM (`--sort-by-rss`, since
+  2026-11-25). That can be a Chrome tab ("Aw, Snap!"), a test run or a Claude
+  session: whatever is largest at that moment. The desktop (X, Awesome, picom,
+  sddm, systemd, PipeWire, …) is on its `--ignore` list and is never chosen.
+  Each kill shows a desktop notification and is logged: `journalctl -u earlyoom`.
 
-**Known weakness (seen 2026-11-25, not fixed yet).** earlyoom picks by the kernel's OOM
-score, where `oom_score_adj` outweighs size: a 150 MB Chrome or VS Code renderer (300) or a
-tray applet (200) ranks above a multi-GB process with 0. Claude sessions, VS Code's extension
-hosts and everything they start (node, test workers, dev servers) have 0. When those fill the
-memory, earlyoom closes tabs, windows and applets one by one and frees almost nothing.
-Candidate fix: `--sort-by-rss` in `services.earlyoom.extraArgs` (kill the largest process
-instead; earlyoom 1.9 has it), keeping `--avoid`.
+Until 2026-11-25 earlyoom picked by the kernel's OOM score, where `oom_score_adj`
+outweighs size: a 150 MB Chrome or VS Code renderer (300) or a tray applet (200) ranks
+above a multi-GB process with 0, and Claude sessions, VS Code's extension hosts and
+everything they start (node, test workers, dev servers) have 0. That day it closed 20
+small processes and freed almost nothing. Checked with `earlyoom --dryrun` and a 1.5 GB
+test process: the old arguments chose a Chrome renderer, the new ones the test process.
+To see what it would choose right now, without killing anything:
+`earlyoom --dryrun -m 99,1 -s 100,1 -r 0 --sort-by-rss 2>&1 | grep -m1 "to process"`
+(Ctrl+C to stop).
 
 Memory filling up — see who holds it, before it is gone:
 
