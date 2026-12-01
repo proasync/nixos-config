@@ -104,7 +104,13 @@
   # Start Thunar's daemon with the desktop session, so "Show in folder" never
   # waits for a cold start. partOf stops it at logout: the next login may be a
   # different WM/display and must get a fresh one.
+  # enableDefaultPath = false: merely declaring the unit here makes NixOS give
+  # it a PATH of only coreutils/findutils/grep/sed/systemd. Thunar (GLib) hides
+  # every app whose Exec/TryExec it cannot find on PATH, so mpv, imv and most
+  # others were missing and a double-click asked "Open with" (2026-12-01).
+  # Without the override the daemon inherits the session's PATH.
   systemd.user.services.thunar = {
+    enableDefaultPath = false;
     wantedBy = [ "graphical-session.target" ];
     partOf = [ "graphical-session.target" ];
     after = [ "graphical-session.target" ];

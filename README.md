@@ -256,6 +256,10 @@ SDDM session ("somewm"), built from the `release/1.4` branch (the `somewm` input
   app happens to claim them (VS Code claims folders). Check with `xdg-mime query default <type>`.
 - **Thunar** comes from `programs.thunar` (+ gvfs, tumbler) in `modules/common.nix`, not
   `home.packages`, and its daemon starts with the session so "Show in folder" is instant.
+  If a double-click asks "Open with" although the default is set, Thunar cannot find the app's
+  binary: `systemctl --user show -p Environment thunar` must list no `PATH=` (the unit keeps
+  `enableDefaultPath = false`, so it inherits the session's). `xdg-mime query default` does not
+  show this, it runs with the shell's `PATH`.
 - **New dotfile dir**: put it in `home/dotfiles/` and add a `mkOutOfStoreSymlink` entry in `home/home.nix`
 - **New wallpaper**: drop it in `home/dotfiles/wallpapers/` and commit — `.gitattributes` routes it
   through Git LFS. Wallpapers committed before 2026-09-25 are still plain blobs (history wasn't
