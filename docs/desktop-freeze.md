@@ -122,9 +122,35 @@ holds everything else up: a full `yarn install` from the yarn cache (files from 
 took 885 s on 2026-12-07, and the Nix garbage collection reads the metadata of paths older
 than 30 days. Measure again with `scripts/disk-read-age.py DIR…` (read-only, own files).
 
-Not shown yet: that rewriting old files makes them fast again (the test did not finish), and
-that this is what happens in the slow phases after a cold boot. If rewriting helps, the
-remedies are a periodic refresh of old data or a different external SSD.
+
+**Rewriting restores the speed** (same day, 500 files each, written February–September):
+
+| | MB/s | p90 | p99 | files over 20 ms |
+| --- | --- | --- | --- | --- |
+| Old files, first read | 12–14 | 18–24 ms | 104–135 ms | 46–55 of 500 |
+| The same files read again (twice) | 15 | 16–18 ms | 104 ms | 43–47 |
+| After writing the same bytes back | **174** | 0.8 ms | 2.5 ms | 0 |
+
+So the drive does not need replacing; its old data needs rewriting now and then. It does not
+refresh data by itself, and reading alone does not help. Data turns slow within about a month
+(November's files were already at half speed in early December).
+
+`scripts/disk-refresh.py DIR…` does the rewriting: every file not written for 21 days gets
+its own bytes written back in place, times restored; only the inode change time moves, which
+marks the file as fresh for the next run. It touches a file only while holding a kernel write
+lease (nobody else has it open; anyone opening it meanwhile waits a few milliseconds while
+the tool lets go), so files in use are skipped. `--dry-run` shows how much is old, `--duty 25`
+keeps it to a quarter of the time, Ctrl+C is safe at any point. Tested on copies: content,
+size, holes, mode, links, owner, times and xattrs identical; a writer arriving mid-file waited
+4 ms and kept its change. The first `git status` in a repo afterwards re-checks the files once.
+
+State on 2026-12-07: about 12 GiB / 810,000 old files in `~/.cache/yarn`, 9 GiB / 860,000 in
+`~/dev/pagoda-monorepo`, 14 GiB / 237,000 in `~/dev/proasync-monorepo`; the whole disk holds
+244 GB in 12.9 million files. A first pass over the yarn cache was started that afternoon.
+**Not set up yet:** the system side (`/nix/store`, `/var`, root-owned files: needs root, and
+`--immutable /nix/store` with the store remounted read-write in a private mount namespace)
+and a timer that repeats it. Not shown either: that old data is what makes the slow phases
+after a cold boot.
 
 In a slow phase every synchronous write takes 20–50 ms instead of under 1 ms, so whatever
 commits often suffers most. Since 2026-12-07 the weekly Nix garbage collection waits 20
