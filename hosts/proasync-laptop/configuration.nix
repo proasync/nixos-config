@@ -22,6 +22,18 @@
   # can suspend the drive during sleep, killing the root fs and freezing.
   boot.kernelParams = [ "usbcore.autosuspend=-1" ];
 
+  # Experiment since 2026-12-07: tell the root SSD to stop before power-off.
+  # The kernel does that for SATA disks but not for USB ones (manage_shutdown
+  # is 0), so the SSD just loses power at every shutdown; it had counted 382 of
+  # 432 power cycles as unexpected power loss (SMART attribute 192). Data was
+  # never at risk (the cache is flushed first), but the drive has to recover its
+  # tables at the next power-on, and its 10-15 minute slow phases have only
+  # ever started at a cold boot. Unproven; what to check and how to undo:
+  # docs/desktop-freeze.md. Matches the SSK portable SSD by its USB id.
+  services.udev.extraRules = ''
+    ACTION=="add|change", SUBSYSTEM=="scsi_disk", ATTRS{idVendor}=="090c", ATTRS{idProduct}=="2320", ATTR{manage_shutdown}="1"
+  '';
+
   # ── Intel Integrated Sensor Hub (ISH) — disabled ──────
   # ISHTP firmware times out every ~30s, wedging i915 IPC paths and
   # causing UI lag (esp. in Chrome's gpu-process). Sensors aren't used.

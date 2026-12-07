@@ -97,9 +97,13 @@ lasted 10–15 minutes and ended by itself. If you can, **wait it out instead of
 a forced power-off makes the next boot replay the journal on the same slow disk (38 s on
 2026-11-12) and risks filesystem damage. No trigger found: the sessions before the three slow
 boots ended with a clean shutdown, wrote an ordinary 4–5 GB, and the laptop had been off for
-4 h, 3.5 h and 41 h; boots after 60–70 h off were fine. About 3 of 65 boots. The lasting fix
-is hardware: NixOS on the internal NVMe (954 GB, all Windows today), or a different external
-SSD.
+4 h, 3.5 h and 41 h; boots after 60–70 h off were fine. About 3 of 65 boots, 29 and 25 days
+apart. The drive is healthy and fast otherwise, so this is something it does after some
+power-ons, not wear. It is still the drive that answers slowly in those minutes, not software
+overloading it: on 2026-12-07 it was busy for about 600 of the first 690 seconds and moved
+only 7 GB (it does 400–900 MB/s). If the experiment below does not help, the remaining fix is
+hardware: a different external SSD (a clone, no repartitioning). Not the internal NVMe:
+Andreas does not want Windows and NixOS partitioned onto one drive (bad experience, 2026-12-07).
 
 In a slow phase every synchronous write takes 20–50 ms instead of under 1 ms, so whatever
 commits often suffers most. Since 2026-12-07 the weekly Nix garbage collection waits 20
@@ -130,8 +134,19 @@ a stop command at shutdown (`/sys/class/scsi_disk/0:0:0:0/manage_shutdown` is 0)
 drive just loses power. Data is safe (the write cache is flushed first), but the drive's
 firmware has to recover its internal tables at the next start. Whether that is behind the
 slow phases after a cold boot is **unproven** (it happens at nearly every boot, the slow
-phase twice). Untried experiment: a udev rule setting `manage_shutdown` to 1; attribute 192
-should then stop rising with each shutdown.
+phase three times).
+
+**Experiment since 2026-12-07** (`hosts/proasync-laptop/configuration.nix`): a udev rule sets
+`manage_shutdown` to 1 for this SSD, so the kernel sends it a stop command at power-off (not
+at reboot). Check and judge:
+
+- After `nrs`: `cat /sys/class/scsi_disk/0:0:0:0/manage_shutdown` prints 1 (0 → reboot once).
+- Does the drive notice? Read attribute 192 (`… smartctl -A -d sat /dev/sda | grep '^192'`),
+  shut down and start a few times, read again: it should no longer rise by one per shutdown.
+- Does it help? Only time tells: slow phases came about every four weeks, so one in
+  January 2027 or later with the rule active means it did not.
+- Power-off hangs at the very end or prints SCSI errors → remove the rule, `nrs`. Data is
+  flushed before the stop command, so this cannot lose any.
 
 Disk looks fine but the screen stutters → graphics. Caveat: the kernel worker
 `kworker/…+i915_flip` also shows state `D` for a moment during every normal
