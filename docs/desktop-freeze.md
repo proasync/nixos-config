@@ -105,6 +105,27 @@ only 7 GB (it does 400–900 MB/s). If the experiment below does not help, the r
 hardware: a different external SSD (a clone, no repartitioning). Not the internal NVMe:
 Andreas does not want Windows and NixOS partitioned onto one drive (bad experience, 2026-12-07).
 
+### Old data reads slowly (measured 2026-12-07)
+
+The same drive, the same minute, the same kind of files (16 KiB–2 MiB, read with O_DIRECT):
+
+| Written | MB/s | ms per file: p90 | p99 | max |
+| --- | --- | --- | --- | --- |
+| December 2026 (this week) | 101 | 1.7 | 6 | 37 |
+| November 2026 | 53 | 5 | 52 | 89 |
+| February–October 2026 | 10–28 | 3–36 | 30–120 | 80–290 |
+
+Writing is not the weak spot: 40 GiB sequentially in 70 s (610 MB/s, no cliff), 2,000–4,400
+random 16 KiB writes a second, 1,000–1,350 synchronous ones, and a copy of 1.8 GB of small
+files in 26 s without disturbing anything. So a job that reads a lot of *old* files crawls and
+holds everything else up: a full `yarn install` from the yarn cache (files from February on)
+took 885 s on 2026-12-07, and the Nix garbage collection reads the metadata of paths older
+than 30 days. Measure again with `scripts/disk-read-age.py DIR…` (read-only, own files).
+
+Not shown yet: that rewriting old files makes them fast again (the test did not finish), and
+that this is what happens in the slow phases after a cold boot. If rewriting helps, the
+remedies are a periodic refresh of old data or a different external SSD.
+
 In a slow phase every synchronous write takes 20–50 ms instead of under 1 ms, so whatever
 commits often suffers most. Since 2026-12-07 the weekly Nix garbage collection waits 20
 minutes after it is triggered (`modules/common.nix`), so it no longer runs during login on
@@ -240,6 +261,7 @@ one run: `PICOM_LOG_LEVEL=debug ~/.config/awesome/scripts/picom-restart.sh`.
 | 2026-11-25 15:40–15:44 (laptop, Awesome) | Very slow; Chrome tabs, VS Code windows, Claude sessions and the tray icons closed one after another, memory still full. Restarted. | **Out of memory, and earlyoom killed the wrong things.** Available RAM 3 %, zram swap 90 % full (14.3 of 15.8 GB). The VS Code process tree (all windows, their Claude sessions and what those start) peaked at 27.2 GB RAM + 12.1 GB swap after 6 h. Trigger: a Claude session in pagoda-monorepo started the whole test suite (`yarn test` = `turbo run test`, 24 tasks) at 15:38; first kill 15:40:35. The same run takes 60 s without trouble on a fresh boot, so memory was already nearly full; **what held it is unknown** (nothing records memory per process). earlyoom sent 20 SIGTERMs in 3 min, all to small processes: Chrome/VS Code renderers (`oom_score_adj` 300), then GPU processes, nm-applet, blueman, udiskie (200); together about 2 GB. Claude, the extension hosts and everything they start have 0, so the test workers were never chosen. The new project opened at 15:25 (proasync-gambling) ran only small commands before the first kill. Fixed the same day: earlyoom now kills the largest process (see below). |
 | 2026-12-01 ~13:10–15:50 (laptop, Awesome) | Slow for a couple of hours, no freezes. | **CPU, not disk or memory.** A Claude session in proasync-gambling ran `trav backtest` in the background: 13 worker processes at 80 % each on 14 threads for 2 h 40 min, load average 16, CPU 93 % user. Under sustained all-core load this laptop clocks down to about 1.2 GHz (of 4.8) at 77 °C, so everything else crawls. Disk idle (writes 0 ms), 12 GB RAM available, swap unused. Long CPU jobs: start them with `nice`, or with fewer workers than threads. |
 | 2026-12-07 09:46–09:57 (laptop, Awesome, a Monday) | Incredibly slow from boot for about 11 minutes, then normal. | **USB-SSD slow phase again, with the weekly Nix garbage collection running into it.** No USB/I/O errors, filesystem clean, memory free. I/O pressure "full" 28 % over 5 minutes; writes since boot averaged 54 ms. `nix-gc.service` started 13 s after boot (persistent weekly timer) and took **11 min 10 s** for 14,808 store paths (13.4 GiB); on 2026-11-16 13,141 paths took 48 s. Its deletions stalled for whole minutes (09:48–09:49: 70 a minute; none at all in 09:51 and 09:53), then 6,505 in the one minute 09:56 and it was done: the disk recovered by itself and the collection finished at once. By 09:58 writes were at 0 ms. Docker took 30 s to start (median 5 s). Change: the collection now waits 20 minutes (see the slow-disk section). The disk's slow phase itself is not fixed. |
+| 2026-12-07 13:31–13:46, then from 14:18 (laptop, Awesome) | Unusually slow again after hours of use; a VS Code window took minutes to open. | **Two jobs from other Claude sessions, one after the other.** 13:31–13:46: the pagoda session ran a full `yarn install` into a new git worktree (195,000 files, 2.5 GB, "Done in 885.71s") together with `tsc` and vitest; I/O pressure "full" 65 % over 5 minutes, the disk 81 % busy at 9 MB/s, reads 30 ms and writes 42 ms each; normal within seconds of the install ending. From 14:18: `trav backtest --workers 10` in proasync-gambling (CPU, as on 2026-12-01), reniced to 19 at 14:41. In between, my own disk tests added a few minutes of load. Finding of the day: this SSD reads old data several times more slowly than new data (see "Old data reads slowly"). |
 | 2026-10-19 to 21 (work-desktop, SomeWM) | Very slow after the screens woke; windows piled up on one monitor. | **The monitors drop out when they sleep** (DP and HDMI, several times a day): Wayland removes the screen and moves its windows. Each return added another now-playing widget timer for the dead screen: ~66 after a few days, ~33 `playerctl` a second. Fixed: the timer stops with its screen (theme.lua), screen-restore.lua moves windows back. |
 | 2026-10-23 ~09:09 (work-desktop, SomeWM) | Coming back in the morning, moving the mouse: session gone, back at the login screen, every window closed. | **SomeWM crashed** (SIGABRT) while wlroots removed DVI-D-1, which had disconnected as the monitors woke: `wlr_output_finish: Assertion wl_list_empty(&output->events.bind.listener_list)` (a SomeWM bug, not fixed in newer release/1.4 commits). Fix: the monitor ports are forced connected (`video=…:e` in `hosts/work-desktop/configuration.nix`), so monitors no longer drop out. |
 | 2026-11-04 and 11-06 (work-desktop, SomeWM) | After the screens had been off (no sleep or hibernation), the middle monitor stayed black; the other two woke. | **Side effect of the forced ports**: a forced DisplayPort port sends a sleeping monitor nothing (see "One monitor stays black" above). Mode set, monitor power button, amdgpu `trigger_hotplug` and replugging the adapter did not help; a reboot did. Fix: idle screen-off leaves DP-1 on. |
