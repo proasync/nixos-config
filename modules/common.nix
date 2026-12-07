@@ -15,6 +15,13 @@
     dates = "weekly";
     options = "--delete-older-than 30d";
   };
+  # The weekly timer is persistent: a machine that was off on Monday 00:00 runs
+  # the collection at its next boot, in the middle of login. It commits to the
+  # Nix database once per deleted path (15,000 on 2026-12-07), which froze the
+  # laptop's desktop for 11 minutes when its USB SSD was in a slow phase
+  # (docs/desktop-freeze.md). So hold it back 20 minutes after it is triggered.
+  # A collection by hand does not wait: sudo nix-collect-garbage --delete-older-than 30d
+  systemd.services.nix-gc.serviceConfig.ExecStartPre = "${pkgs.coreutils}/bin/sleep 20m";
   nix.settings.auto-optimise-store = true;  # hard-link identical files
 
   # ── Bootloader ─────────────────────────────────────────
