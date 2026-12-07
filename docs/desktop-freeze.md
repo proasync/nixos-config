@@ -144,9 +144,20 @@ keeps it to a quarter of the time, Ctrl+C is safe at any point. Tested on copies
 size, holes, mode, links, owner, times and xattrs identical; a writer arriving mid-file waited
 4 ms and kept its change. The first `git status` in a repo afterwards re-checks the files once.
 
-State on 2026-12-07: about 12 GiB / 810,000 old files in `~/.cache/yarn`, 9 GiB / 860,000 in
-`~/dev/pagoda-monorepo`, 14 GiB / 237,000 in `~/dev/proasync-monorepo`; the whole disk holds
-244 GB in 12.9 million files. A first pass over the yarn cache was started that afternoon.
+State on 2026-12-07: the first pass, over `~/.cache/yarn`, rewrote 5.10 million files
+(63.2 GiB) in 300 minutes at `--duty 25` and nice 19, the disk about 9 % busy; nothing
+skipped, no errors. Afterwards the whole cache reads at 195–308 MB/s
+(`scripts/disk-read-age.py ~/.cache/yarn`; old months read at 10–28 MB/s before). 63 GiB is
+an eighth of one full drive write, and the flash is rated for 3000, so wear is no concern.
+The estimate beforehand (12 GiB, from a capped sample) was five times too low: run
+`--dry-run` to the end before promising a duration.
+
+Still old: `~/dev/pagoda-monorepo` (14.4 of 20.2 GiB) and `~/dev/proasync-monorepo` (all
+7.6 GiB), the rest of the home directory, and the system side. Most of the two repos is
+`node_modules` in Claude worktrees (11.6 GiB, a full copy per worktree), a Rust `target`
+folder (5.9 GiB) and leftovers in pagoda's `.git/subtree-cache` (3.9 GiB in 1.03 million
+files: one folder per `git subtree` run, never reused). The whole disk holds 244 GB in 12.9
+million files.
 **Not set up yet:** the system side (`/nix/store`, `/var`, root-owned files: needs root, and
 `--immutable /nix/store` with the store remounted read-write in a private mount namespace)
 and a timer that repeats it. Not shown either: that old data is what makes the slow phases
@@ -187,7 +198,11 @@ phase three times).
 `manage_shutdown` to 1 for this SSD, so the kernel sends it a stop command at power-off (not
 at reboot). Check and judge:
 
-- After `nrs`: `cat /sys/class/scsi_disk/0:0:0:0/manage_shutdown` prints 1 (0 → reboot once).
+- `cat /sys/class/scsi_disk/0:0:0:0/manage_shutdown` prints 1. Right after the `nrs` that
+  installed the rule it still printed 0 (2026-12-07): the rule only runs on a device event.
+  `sudo udevadm trigger -c change /sys/class/scsi_disk/0:0:0:0` sets it at once; whether a
+  boot sets it by itself is still to be seen after the next start. Without root,
+  `udevadm test --action=change /sys/class/scsi_disk/0:0:0:0` shows that the rule matches.
 - Does the drive notice? Read attribute 192 (`… smartctl -A -d sat /dev/sda | grep '^192'`),
   shut down and start a few times, read again: it should no longer rise by one per shutdown.
 - Does it help? Only time tells: slow phases came about every four weeks, so one in
