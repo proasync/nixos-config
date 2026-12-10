@@ -120,7 +120,7 @@ right host. Shared config lives in `modules/` and `home/`; anything host-specifi
 | `niri validate` | check niri's config after editing it (niri reloads it on save; a broken file keeps the old one) |
 | `waypaper` | pick the wallpaper, per monitor (dropdown at the bottom) or for all; every login re-applies it |
 | `Super + W` | popup listing the keybindings (niri's sheet in niri; Hyprland's in Hyprland) |
-| `Super + X`, then `k` | lock the screen: i3lock-color on X11 (via xss-lock), swaylock on Wayland. Never automatic in Awesome or SomeWM; screens just turn off after 10 min idle (on work-desktop under SomeWM, all but the middle one) |
+| `Super + X`, then `k` | lock the screen: i3lock-color on X11, swaylock on Wayland. Never automatic in Awesome or SomeWM (niri locks after 10 min idle); screens just turn off after 10 min idle (on work-desktop under SomeWM, all but the middle one) |
 | `Super + Shift + T` | show/hide the focused window's titlebar (Awesome, SomeWM; off by default) |
 | `Super + C` | drop-down terminal from the top of the screen; same key hides it, and it keeps running (Awesome, SomeWM) |
 | click the layout icon (top right) | dropdown of all layouts, current one highlighted; scroll on the icon cycles (Awesome, SomeWM) |

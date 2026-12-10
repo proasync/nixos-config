@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # X11 lock screen for Awesome: i3lock-color, Catppuccin Mocha with the Mauve
 # accent, matching swaylock (home/dotfiles/swaylock/config) used on Wayland.
-# Run by xss-lock (rc.lua) on `loginctl lock-session` only (power menu, k);
-# there is no automatic lock. -n keeps i3lock in the foreground, as xss-lock
-# expects.
+# Run by the power menu (k) only; there is no automatic lock and nothing else
+# may start this (see rc.lua). It types in the layout active at that moment
+# (us or se, Mod+space), not the login screen's us. Locked out: text console
+# (Ctrl+Alt+F3), log in, `pkill i3lock`; docs/desktop-freeze.md.
+# -n keeps i3lock in the foreground.
 # Sizes follow Xft.dpi (160 on the laptop = 1.67x), as the rest of X11 does.
 
 dpi=$(xrdb -query 2>/dev/null | awk '/^Xft.dpi:/ {print $2; exit}')

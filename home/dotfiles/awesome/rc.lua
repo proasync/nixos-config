@@ -908,14 +908,14 @@ end
 if not is_somewm then
     -- picom is the X11 compositor; SomeWM composites itself
     awful.spawn.with_shell("pgrep -u $USER -x picom > /dev/null || $HOME/.config/awesome/scripts/picom-restart.sh")
-    -- Lock only on request (power menu, k: `loginctl lock-session`, which
-    -- xss-lock answers with scripts/lock.sh). No automatic lock, by choice:
-    -- `xset s off` stops X's idle screensaver, the trigger xss-lock would lock
-    -- on, and --ignore-sleep skips the lock before suspend. Screens still turn
-    -- off after 10 min idle (DPMS), without locking. Restarted on every
-    -- (re)load so changed options take effect.
-    awful.spawn.with_shell("xset s off; xset dpms 600 600 600;"
-        .. " pkill -u $USER -x xss-lock; xss-lock --ignore-sleep -- $HOME/.config/awesome/scripts/lock.sh")
+    -- No automatic lock, by choice, and therefore no xss-lock. It locks
+    -- whenever X's screensaver activates, and the X server activates it when
+    -- DPMS turns the screens off, `xset s off` or not: that locked the laptop
+    -- after 10 idle minutes (2026-12-10; measured, docs/desktop-freeze.md).
+    -- The power menu (k) runs scripts/lock.sh itself; nothing else locks.
+    -- Screens still turn off after 10 min idle (DPMS). The pkill stops an
+    -- xss-lock started by an older version of this file.
+    awful.spawn.with_shell("xset s off; xset dpms 600 600 600; pkill -u $USER -x xss-lock")
 else
     -- Portals (screen sharing, file pickers) are D-Bus/systemd services, not
     -- children of this process: hand them this session's variables, then
