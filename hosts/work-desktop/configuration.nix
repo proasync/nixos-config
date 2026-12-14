@@ -32,6 +32,12 @@
   # on: home/dotfiles/awesome/configs/work-desktop/somewm.lua.
   boot.kernelParams = [ "video=DP-1:e" "video=HDMI-A-1:e" "video=DVI-D-1:e" ];
 
+  # SomeWM is this machine's desktop. SDDM remembers the last session by its
+  # /nix/store path, which moves when an update changes any session package;
+  # then it fell back to the default, which the niri module sets to niri
+  # (logged into niri after the 2026-12-14 update). Same fix as the laptop's.
+  services.displayManager.defaultSession = "somewm";
+
   # ── Bluetooth ──────────────────────────────────────────
   # Realtek USB radio; headphones (Sony MDR-XB950B1) are re-paired in blueman.
   hardware.bluetooth = {

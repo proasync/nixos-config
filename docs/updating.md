@@ -12,7 +12,7 @@ so everything changed at once. Nix caught the config-level breakage at build tim
 | Change | Symptom | Fix (in repo unless noted) |
 | --- | --- | --- |
 | D-Bus implementation → dbus-broker | `nrs` stops right after building, nothing switches | `nrb` + reboot (switch inhibitor) |
-| SDDM remembers the last session by `/nix/store` path | logged into niri instead of Awesome | laptop `services.displayManager.defaultSession = "none+awesome"` |
+| SDDM remembers the last session by `/nix/store` path | logged into niri instead of Awesome (laptop), and instead of SomeWM (work-desktop, again on 2026-12-14). niri's NixOS module makes itself the default | `services.displayManager.defaultSession`: laptop `"none+awesome"`, work-desktop `"somewm"`. home-desktop still defaults to niri |
 | niri `disabled-on-external-mouse` + keyd virtual pointer | touchpad dead in niri | option removed in `niri/config.kdl` |
 | niri needs `xwayland-satellite` on PATH | X11 apps don't start in niri | package added |
 | Hyprland 0.56 removed `dwindle:pseudotile` | config error; Hyprland (UWSM) froze | option removed |
@@ -57,7 +57,7 @@ update never migrates their data; bump those deliberately.
 
 ## After the reboot — checklist (laptop)
 
-- Login screen preselects **Awesome**; touchpad and keyboard work.
+- Login screen preselects **Awesome** (on work-desktop: **SomeWM**); touchpad and keyboard work.
 - Wallpaper is set (feh, `~/.fehbg`); picom runs and logs to `~/.cache/picom/`.
 - **Super+P** screenshot works (Flameshot).
 - **Super+X, k** turns every screen black, and any key brings the desktop back; nothing asks for a password. Nothing locks by itself: `pgrep xss-lock` prints nothing.
