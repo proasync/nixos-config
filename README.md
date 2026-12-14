@@ -41,6 +41,7 @@ nixos-config/
 │   ├── dev-environments.md    # pagoda/proasync monorepo dev setup on NixOS
 │   ├── external-display.md    # laptop → TV/projector runbook, Awesome and SomeWM (read before touching xrandr)
 │   ├── agent-tooling.md       # multi-agent coding setup (claude-squad, Codex) and the shared agent instructions
+│   ├── shopify-login-code.md  # `shopify-code`: Shopify's sign-in code without a phone; the key's place, another computer
 │   └── somewm-2.1.md          # SomeWM 2.x: config migration, rounded corners, upgrade checklist
 ├── hosts/                     # one folder per host, named exactly like the hostname
 │   ├── home-desktop/          # AMD GPU
@@ -62,7 +63,7 @@ nixos-config/
 ├── home/
 │   ├── home.nix               # Home Manager: packages, bash, git, GTK, dotfile symlinks
 │   ├── hyprland.nix           # Hyprland's links + packages, active only with modules/hyprland.nix
-│   ├── scripts/               # User scripts installed to ~/.local/bin
+│   ├── scripts/               # User scripts installed to ~/.local/bin (imv-dir, shopify-code)
 │   ├── applications/          # Custom .desktop entries
 │   └── dotfiles/              # Live-symlinked into ~/.config/ (edit → takes effect, no rebuild)
 │       ├── awesome/  niri/  hypr/   # window managers (hypr = retired Hyprland)

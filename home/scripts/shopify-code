@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Shopify's two-step code on this computer, without a phone.
+
+  shopify-code setup   asks for the key Shopify shows under "Can't scan the QR Code?",
+                       saves it in ~/.config/shopify-2fa/secret (readable by this user only),
+                       then prints the current code
+  shopify-code         prints the current 6-digit code and how long it is valid
+
+The code is the standard time-based one (RFC 6238: HMAC-SHA1, 30 seconds, 6 digits), the same
+an authenticator app would show. Nothing is sent anywhere; the key never leaves this file.
+
+Installed by Home Manager from nixos-config (home/scripts/); the key is not in that repo.
+Other computers, a new key, trouble: nixos-config/docs/shopify-login-code.md
+"""
+import base64
+import getpass
+import hashlib
+import hmac
+import os
+import struct
+import sys
+import time
+
+SECRET_DIR = os.path.expanduser("~/.config/shopify-2fa")
+SECRET_FILE = os.path.join(SECRET_DIR, "secret")
+
+
+def decode_key(text: str) -> bytes:
+    key = "".join(text.split()).replace("-", "").upper()
+    if not key:
+        raise ValueError("no key given")
+    key += "=" * (-len(key) % 8)
+    return base64.b32decode(key)
+
+
+def totp(key: bytes, at: float, digits: int = 6, step: int = 30) -> str:
+    counter = struct.pack(">Q", int(at // step))
+    digest = hmac.new(key, counter, hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(number % (10 ** digits)).zfill(digits)
+
+
+def show(key: bytes) -> None:
+    now = time.time()
+    left = 30 - int(now % 30)
+    if left < 6:  # too short to type: wait for the next one
+        time.sleep(left + 0.2)
+        now = time.time()
+        left = 30 - int(now % 30)
+    print(f"{totp(key, now)}   (valid {left} more seconds)")
+
+
+def setup() -> None:
+    text = getpass.getpass('Paste the key from Shopify ("Can\'t scan the QR Code?") and press Enter (it stays hidden): ')
+    try:
+        key = decode_key(text)
+    except Exception:
+        sys.exit("That does not look like the key (letters A-Z and digits 2-7). Nothing was saved.")
+    os.makedirs(SECRET_DIR, mode=0o700, exist_ok=True)
+    os.chmod(SECRET_DIR, 0o700)
+    fd = os.open(SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write("".join(text.split()).replace("-", "").upper() + "\n")
+    os.chmod(SECRET_FILE, 0o600)
+    print(f"Saved in {SECRET_FILE}. The code for Shopify:")
+    show(key)
+
+
+def selftest() -> None:
+    # RFC 6238, appendix B: the key "12345678901234567890", time 59 -> 94287082 (the last six: 287082)
+    key = decode_key("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ")
+    assert totp(key, 59) == "287082", totp(key, 59)
+    assert totp(key, 1111111109) == "081804", totp(key, 1111111109)
+    print("ok")
+
+
+def main() -> None:
+    arg = sys.argv[1] if len(sys.argv) > 1 else ""
+    if arg == "setup":
+        setup()
+    elif arg == "selftest":
+        selftest()
+    elif arg == "":
+        if not os.path.exists(SECRET_FILE):
+            sys.exit("No key saved yet. Run: shopify-code setup")
+        with open(SECRET_FILE) as f:
+            show(decode_key(f.read()))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
