@@ -490,6 +490,16 @@ in
     executable = true;
   };
 
+  # Shopify's sign-in code without a phone (docs/shopify-login-code.md). Only the
+  # command: its key is copied by hand to ~/.config/shopify-2fa/ and never comes
+  # into this repo. `force`: the laptop and work-desktop got this file by hand
+  # first (2026-12-13/14), and a plain file in the way stops the activation.
+  home.file.".local/bin/shopify-code" = {
+    source = ./scripts/shopify-code;
+    executable = true;
+    force = true;
+  };
+
   # Desktop entries
   # (pswarm.desktop comes with the pSwarm package since 2026-10-22.)
   home.file.".local/share/applications/imv-dir.desktop".source =

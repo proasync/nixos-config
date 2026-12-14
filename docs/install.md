@@ -144,6 +144,9 @@ cause.
 10. **Dev repos and databases:** cloned and restored by the backup's restore steps;
     what the system provides for them is in [dev-environments.md](dev-environments.md).
     Optional WordPress setup: `sudo bash ~/nixos-config/scripts/setup-wordpress.sh`.
+11. **Shopify's sign-in code:** the `shopify-code` command is there after the first
+    `nrs`; its key is not in this repo and is copied from a computer that has it,
+    [shopify-login-code.md](shopify-login-code.md).
 
 Git identity is set in `home/home.nix` (`programs.git.settings.user.*`); don't use
 `git config --global`, the config file is a read-only link.
