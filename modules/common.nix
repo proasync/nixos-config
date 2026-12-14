@@ -68,15 +68,11 @@
   programs.niri.enable = true;
   # Hyprland is retired but kept: modules/hyprland.nix, imported by no host.
 
-  # ── Screen lock for Awesome (X11), on request only ────
-  # i3lock-color (themed in home/dotfiles/awesome/scripts/lock.sh) plus its PAM
-  # service; the power menu runs it. No xss-lock: it locked the screen each
-  # time DPMS turned it off (see rc.lua). Wayland sessions lock with swaylock
-  # (wm-scripts/lock.sh).
-  programs.i3lock = {
-    enable = true;
-    package = pkgs.i3lock-color;
-  };
+  # ── No screen lock, by choice (2026-12-14) ────────────
+  # No locker is installed: i3lock-color, swaylock and xss-lock are gone. The
+  # power menu's k gives a black screen without a password
+  # (home/dotfiles/awesome/curtain.lua). See docs/desktop-freeze.md before
+  # adding one back.
 
   # ── SDDM ──────────────────────────────────────────────
   services.displayManager.sddm.enable = true;

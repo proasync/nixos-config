@@ -908,11 +908,13 @@ end
 if not is_somewm then
     -- picom is the X11 compositor; SomeWM composites itself
     awful.spawn.with_shell("pgrep -u $USER -x picom > /dev/null || $HOME/.config/awesome/scripts/picom-restart.sh")
-    -- No automatic lock, by choice, and therefore no xss-lock. It locks
-    -- whenever X's screensaver activates, and the X server activates it when
-    -- DPMS turns the screens off, `xset s off` or not: that locked the laptop
-    -- after 10 idle minutes (2026-12-10; measured, docs/desktop-freeze.md).
-    -- The power menu (k) runs scripts/lock.sh itself; nothing else locks.
+    -- Nothing locks the screen, by choice: no automatic lock and, since
+    -- 2026-12-14, no password lock at all. The power menu's k gives a black
+    -- screen that any key lifts (curtain.lua). Never start xss-lock here: it
+    -- runs its locker whenever X's screensaver activates, and the X server
+    -- activates it when DPMS turns the screens off, `xset s off` or not. That
+    -- locked the laptop after 10 idle minutes (2026-12-10; measured,
+    -- docs/desktop-freeze.md).
     -- Screens still turn off after 10 min idle (DPMS). The pkill stops an
     -- xss-lock started by an older version of this file.
     awful.spawn.with_shell("xset s off; xset dpms 600 600 600; pkill -u $USER -x xss-lock")
@@ -932,16 +934,15 @@ else
     -- Wayland counterparts of numlockx and the feh wallpaper; scripts shared with niri
     awesome._set_keyboard_setting("numlock", true)
     awful.spawn.with_shell("$HOME/.config/wm-scripts/wallpaper-restore.sh")
-    -- Idle: screens off after 10 min, back on at input. No automatic lock, by
-    -- choice; `loginctl lock-session` still locks (the power menu calls
-    -- wm-scripts/lock.sh directly). Restarted on every (re)load so changed
-    -- options take effect. A host's somewm.lua may return idle_off, the
-    -- outputs to switch off (default all); work-desktop leaves one on.
+    -- Idle: screens off after 10 min, back on at input. Nothing locks, as
+    -- under X11 above, so swayidle gets no lock command. Restarted on every
+    -- (re)load so changed options take effect. A host's somewm.lua may return
+    -- idle_off, the outputs to switch off (default all); work-desktop leaves
+    -- one on.
     local off = "--off '*'"
     if somewm_host.idle_off then
         off = "--off " .. table.concat(somewm_host.idle_off, " --off ")
     end
     awful.spawn.with_shell("pkill -u $USER -x swayidle; swayidle -w"
-        .. [[ timeout 600 "wlopm ]] .. off .. [[" resume "wlopm --on '*'"]]
-        .. " lock $HOME/.config/wm-scripts/lock.sh")
+        .. [[ timeout 600 "wlopm ]] .. off .. [[" resume "wlopm --on '*'"]])
 end

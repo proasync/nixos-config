@@ -66,8 +66,7 @@ in
     mako
     awww           # Wayland wallpaper daemon (was swww; binaries awww/awww-daemon)
     xwayland-satellite  # niri runs X11-only apps through this (it must be on PATH)
-    swaylock    # screen locker: wm-scripts/lock.sh, theme in dotfiles/swaylock/
-    swayidle    # idle → lock / screens off; started by niri/config.kdl
+    swayidle    # idle → screens off; started by niri/config.kdl and, under SomeWM, rc.lua
     wl-clipboard
     cliphist    # clipboard history — autostarted by Hyprland and niri
     grim
@@ -340,14 +339,10 @@ in
 
   # ── Dotfiles (symlinked to repo for live editing) ──────
   # Scripts shared by the Wayland compositors (niri, and Hyprland if it comes
-  # back): power menu, lock, Chrome launcher, touchpad toggle.
+  # back): power menu, Chrome launcher, touchpad toggle.
   home.file.".config/wm-scripts".source =
     config.lib.file.mkOutOfStoreSymlink
       "/home/proasync/nixos-config/home/dotfiles/wm-scripts";
-
-  home.file.".config/swaylock".source =
-    config.lib.file.mkOutOfStoreSymlink
-      "/home/proasync/nixos-config/home/dotfiles/swaylock";
 
   # Claude Code settings: real files, NOT symlinks (decided 2026-10-09).
   # Claude Code rewrites these itself (the /model picker, "always allow" permission

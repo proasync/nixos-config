@@ -132,9 +132,10 @@ spawn-at-startup "nm-applet" "--indicator"
 spawn-at-startup "blueman-applet"
 spawn-at-startup "wl-paste" "--watch" "cliphist" "store"
 
-// Idle: lock after 10 min, screens off 30 s later (any input wakes them).
-// Also lock before suspend and on `loginctl lock-session`.
-spawn-at-startup "swayidle" "-w" "timeout" "600" "/home/proasync/.config/wm-scripts/lock.sh" "timeout" "630" "niri msg action power-off-monitors" "before-sleep" "/home/proasync/.config/wm-scripts/lock.sh" "lock" "/home/proasync/.config/wm-scripts/lock.sh"
+// Idle: screens off after 10 min (any input wakes them). Nothing locks, by
+// choice: no lock when idle, none before suspend, no password lock at all
+// (removed 2026-12-14; swaylock is no longer installed).
+spawn-at-startup "swayidle" "-w" "timeout" "600" "niri msg action power-off-monitors"
 
 // ── Window rules ───────────────────────────────────────
 window-rule {

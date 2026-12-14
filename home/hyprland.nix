@@ -19,7 +19,7 @@ lib.mkIf osConfig.programs.hyprland.enable {
   }];
 
   home.packages = with pkgs; [
-    hyprlock   # Hyprland's locker; powermenu.sh uses it under Hyprland, swaylock elsewhere
+    hyprlock   # Hyprland's locker; wm-scripts/powermenu.sh starts it under Hyprland only
     hypridle
   ];
 

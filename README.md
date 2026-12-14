@@ -17,8 +17,8 @@ Flake-based NixOS + Home Manager configuration for three machines:
 - **WMs (all hosts):** Awesome (Xorg, the daily driver) and niri (Wayland, scrolling columns),
   plus SomeWM on trial (Wayland, runs Awesome's own config: see *SomeWM (trial)* below).
   Hyprland is retired but its config is kept: see *Hyprland (retired)* below.
-- **Theme:** Catppuccin Mocha Mauve — SDDM, Awesome, niri, Waybar, Rofi, Alacritty, Mako, GTK, and the lock
-  screens (swaylock on Wayland, i3lock-color on X11). Dark everywhere: `gtk.colorScheme` also sets
+- **Theme:** Catppuccin Mocha Mauve — SDDM, Awesome, niri, Waybar, Rofi, Alacritty, Mako and GTK.
+  Dark everywhere: `gtk.colorScheme` also sets
   the desktop-wide color-scheme, which Wayland apps (Signal, WhatsApp) get through the portal
 - **Wallpaper:** picked in `waypaper`, per monitor or for all of them. Its wrapper
   (`home/packages/waypaper.nix`) sets it with xwallpaper on X11 and through the `awww` daemon
@@ -67,8 +67,7 @@ nixos-config/
 │   ├── applications/          # Custom .desktop entries
 │   └── dotfiles/              # Live-symlinked into ~/.config/ (edit → takes effect, no rebuild)
 │       ├── awesome/  niri/  hypr/   # window managers (hypr = retired Hyprland)
-│       ├── wm-scripts/              # power menu, lock, Chrome, touchpad, TV mirror: shared by niri, SomeWM + Hyprland
-│       ├── swaylock/                # lock screen theme (niri)
+│       ├── wm-scripts/              # power menu, Chrome, touchpad, TV mirror: shared by niri, SomeWM + Hyprland
 │       ├── waybar/  rofi/  mako/    # bar (waybar/ = Hyprland's; niri's is niri/waybar/), launcher, notifications
 │       ├── alacritty/  btop/  cava/ # terminal & TUI rice
 │       ├── fastfetch/               # banner every new shell prints; logo NixOS2, 32 cols so lines don't wrap
@@ -121,7 +120,7 @@ right host. Shared config lives in `modules/` and `home/`; anything host-specifi
 | `niri validate` | check niri's config after editing it (niri reloads it on save; a broken file keeps the old one) |
 | `waypaper` | pick the wallpaper, per monitor (dropdown at the bottom) or for all; every login re-applies it |
 | `Super + W` | popup listing the keybindings (niri's sheet in niri; Hyprland's in Hyprland) |
-| `Super + X`, then `k` | lock the screen: i3lock-color on X11, swaylock on Wayland. Never automatic in Awesome or SomeWM (niri locks after 10 min idle); screens just turn off after 10 min idle (on work-desktop under SomeWM, all but the middle one) |
+| `Super + X`, then `k` | black screen, no password: every screen turns black and stays on; any key or mouse click brings the desktop back, moving the mouse does not (Awesome, SomeWM: `awesome/curtain.lua`). In niri, `k` turns the monitors off and any input wakes them. Nothing locks, in any session: the password lock was removed 2026-12-14. Screens turn off after 10 min idle (on work-desktop under SomeWM, all but the middle one) |
 | `Super + Shift + T` | show/hide the focused window's titlebar (Awesome, SomeWM; off by default) |
 | `Super + C` | drop-down terminal from the top of the screen; same key hides it, and it keeps running (Awesome, SomeWM) |
 | click the layout icon (top right) | dropdown of all layouts, current one highlighted; scroll on the icon cycles (Awesome, SomeWM) |
@@ -136,7 +135,7 @@ right host. Shared config lives in `modules/` and `home/`; anything host-specifi
 | USB stick | auto-mounts to `/run/media/proasync/<label>` in every session (udiskie user service); eject: `udiskie-umount -a` or Thunar |
 
 Frequently used niri binds: `Super+Return` terminal · `Super+R` launcher · `Super+Q` close ·
-`Super+P` screenshot · `Super+X` powermenu (`k` locks) · `Super+HJKL` focus ·
+`Super+P` screenshot · `Super+X` powermenu (`k` turns the screens off) · `Super+HJKL` focus ·
 `Super+1-9` workspaces · `Super+Tab` next workspace · `Super+O` overview ·
 `Super+F1-F6` app launchers. The full list is the `binds` block in
 [niri/config.kdl](home/dotfiles/niri/config.kdl); the `Super+W` sheet
@@ -157,7 +156,8 @@ To bring it back on a host:
    appears in SDDM's session list.
 
 Its power menu, Chrome launcher and touchpad toggle live in `home/dotfiles/wm-scripts/`
-(shared with niri). Under Hyprland the power menu locks with hyprlock; elsewhere with swaylock.
+(shared with niri). Under Hyprland the power menu's `k` still starts hyprlock, a password lock:
+the other sessions have had none since 2026-12-14, so settle what `k` does there at a comeback.
 
 ### SomeWM (trial)
 
@@ -171,8 +171,8 @@ SDDM session ("somewm"), built from the `release/1.4` branch (the `somewm` input
   X11-only (picom, xrandr, xrdb, flameshot, setxkbmap, xkill, numlockx, unclutter) must sit
   behind it, with the Wayland replacement next to it. Under SomeWM: layouts via
   `awful.input`, screenshots with Flameshot through the Screenshot portal (xdg-desktop-portal-wlr runs grim; a rule in
-  `configs/default/rules.lua` pins its overlay over the whole screen), wallpaper and idle lock through the
-  niri scripts in `wm-scripts/` (but no idle lock), tray icons via `nm-applet --indicator`.
+  `configs/default/rules.lua` pins its overlay over the whole screen), wallpaper through the
+  niri script in `wm-scripts/`, screens off when idle through swayidle and wlopm, tray icons via `nm-applet --indicator`.
 - **DPI.** SomeWM also reads `~/.Xresources`, so `rc.lua` pins its Lua-side DPI to 96 there.
   The laptop's 1.67× comes from the output scale in `configs/proasync-laptop/somewm.lua`.
 - **Monitor layout.** `configs/<host>/somewm.lua` is the saved layout: it runs at startup and
