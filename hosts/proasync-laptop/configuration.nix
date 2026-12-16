@@ -34,6 +34,93 @@
     ACTION=="add|change", SUBSYSTEM=="scsi_disk", ATTRS{idVendor}=="090c", ATTRS{idProduct}=="2320", ATTR{manage_shutdown}="1"
   '';
 
+  # ── Keep the root SSD's data fresh ─────────────────────
+  # This SSD reads data that has sat for about a month many times more slowly
+  # than fresh data, and writing the same bytes back restores the speed
+  # (measured 2026-12-07 and 12-16, docs/desktop-freeze.md). Each boot reads
+  # the system from such data: the dev services took 2-3 s each to start in
+  # October and 20-35 s in mid-December. scripts/disk-refresh.py rewrites
+  # every file older than three weeks in place; this runs it over the whole
+  # disk, half an hour after a boot, at most once in six days. A pass that is
+  # cut short (shutdown) is picked up after the next boot.
+  #   start now:   sudo systemctl start --no-block disk-refresh
+  #   follow it:   journalctl -fu disk-refresh
+  #   stop it:     sudo systemctl stop disk-refresh   (safe at any moment)
+  systemd.services.disk-refresh = {
+    description = "Rewrite files older than three weeks so the root SSD reads them fast";
+    path = [ pkgs.coreutils pkgs.util-linux config.nix.package ];
+    restartIfChanged = false;   # a rebuild must not restart a pass that is under way
+    serviceConfig = {
+      Type = "oneshot";
+      StateDirectory = "disk-refresh";
+      # Own mount namespace: the script makes /nix/store writable for itself
+      # alone, the way the Nix daemon does; everyone else keeps it read-only.
+      PrivateMounts = true;
+      # Disk reads give way to everyone else's. No CPU niceness: it needs
+      # little CPU, and each file is held for an instant that must stay short.
+      IOSchedulingClass = "idle";
+      ExecStart = pkgs.writeShellScript "disk-refresh" ''
+        set -eu
+        refresh() { ${pkgs.python3}/bin/python3 -I ${../../scripts/disk-refresh.py} "$@"; }
+        stamp=/var/lib/disk-refresh/complete
+        if [ -e "$stamp" ] && [ $(( $(date +%s) - $(stat -c %Y "$stamp") )) -lt $(( 6 * 86400 )) ]; then
+          echo "the last complete pass is less than six days old: nothing to do"
+          exit 0
+        fi
+        mount -o remount,bind,rw /nix/store
+
+        # Canary: rewrite one small package first and let Nix compare it with the
+        # hash it has on record. Stops here if nothing could be written or if a
+        # single byte differs, before anything else is touched.
+        canary=${pkgs.hello}
+        out=$(refresh --older-than 0 --quiet --immutable /nix/store "$canary")
+        echo "canary $canary: $out"
+        case "$out" in
+          "0 files"*) echo "canary: nothing was rewritten, giving up"; exit 1 ;;
+        esac
+        check=$(nix-store --verify-path "$canary" 2>&1) || { echo "canary: $check"; exit 1; }
+        case "$check" in
+          *modified*|*error*) echo "canary: $check"; exit 1 ;;
+        esac
+        echo "canary: content still matches its hash"
+
+        # The store first (programs and libraries: what a boot reads), then the rest
+        # of the disk. Exit status 3 from a pass means it was stopped: no stamp then.
+        refresh --duty 25 --immutable /nix/store /nix/store
+        refresh --duty 25 --exclude /nix/store /
+        touch "$stamp"
+      '';
+    };
+  };
+  systemd.timers.disk-refresh = {
+    wantedBy = [ "timers.target" ];
+    timerConfig.OnBootSec = "30min";
+  };
+
+  # ── What was the machine waiting for? ──────────────────
+  # A line in the journal every 15 s while something is slow (waiting for CPU,
+  # disk or memory, disk response times, the processes behind it), and one
+  # every five minutes otherwise. Until 2026-12-16 every slow spell had to be
+  # reconstructed afterwards from side effects; the freeze of that evening
+  # left no trace at all. Read:  journalctl -t slow-probe --since 20:40
+  systemd.services.slow-probe = {
+    description = "Record what the machine waits for (CPU, disk, memory), every 15 s";
+    wantedBy = [ "multi-user.target" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.python3}/bin/python3 -I ${../../scripts/slow-probe.py}";
+      SyslogIdentifier = "slow-probe";
+      Restart = "always";
+      RestartSec = 30;
+      # root only to read every process's disk counters; it writes nothing
+      ProtectSystem = "strict";
+      ProtectHome = "read-only";
+      PrivateNetwork = true;
+      PrivateTmp = true;
+      NoNewPrivileges = true;
+      MemoryMax = "200M";
+    };
+  };
+
   # ── Intel Integrated Sensor Hub (ISH) — disabled ──────
   # ISHTP firmware times out every ~30s, wedging i915 IPC paths and
   # causing UI lag (esp. in Chrome's gpu-process). Sensors aren't used.

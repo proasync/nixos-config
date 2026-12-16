@@ -12,12 +12,30 @@ as they are; only the inode change time moves, which is also how the next run kn
 file is fresh.
 
 Safety:
-  * A file is only touched while this process holds a write lease on it: the kernel
-    grants one only if nobody else has the file open, and makes anyone who opens it
-    meanwhile wait until the lease is given back (done at once, mid-file if need be).
-    Files in use are skipped and picked up by a later run.
-  * Under --immutable DIR (the Nix store: nobody ever writes there) no lease is taken,
-    so files that are merely open or mapped for reading are refreshed too.
+  * Each file is first read once through a read-only descriptor. That is the slow part
+    (old data) and keeps nobody out; afterwards the data sits in the page cache, so the
+    part below runs at memory speed, a few milliseconds per file.
+  * A file is only written while this process holds a write lease on it: the kernel
+    grants one only if nobody else has the file open, and makes anyone who opens or
+    starts (executes) it meanwhile wait until the lease is given back, which takes a
+    millisecond or so per MiB. Files in use are skipped and picked up by a later run.
+    The lease is given back by closing the file, never by unlocking first (a starter
+    that was waiting would go ahead while the file is still open for writing).
+  * Known gap: starting a file as a program fails with "Text file busy" while anyone
+    has it open for writing, and for some ten microseconds, between opening the file
+    and getting the lease, nothing makes the starter wait. In tests that rewrote one
+    program non-stop while starting it 400 times a second, 0.03-0.08 % of the starts
+    failed. A real pass opens each file once.
+  * Under --immutable DIR (the Nix store: nobody ever writes there) a file that is in
+    use, so that no lease can be had, is refreshed all the same if it cannot be started
+    as a program: a data file (no execute bit) or a shared library (.so in its name).
+    The libraries every running program has mapped are the ones a boot reads first.
+    Such a file is opened for writing one 1 MiB piece at a time. Programs and scripts
+    that are in use are left alone, and so are the dynamic loaders (ld-linux*, which
+    the kernel opens like a program at every program start): starting a file fails
+    without a lease nothing would make a starter wait (7 % of starts failed in a test
+    that rewrote one such program non-stop on a busy machine). A program that is
+    running cannot be opened for writing at all; it is counted as in use.
   * The bytes written are the bytes just read, so stopping at any point (Ctrl+C, power
     loss) leaves every file with its original content.
   * Stays on the filesystem of each DIR; never follows symlinks.
@@ -28,13 +46,15 @@ usage: disk-refresh.py [options] DIR [DIR ...]
   --duty PERCENT      work only about this share of the time (default 100)
   --max-minutes N     stop after N minutes
   --max-gib N         stop after rewriting N GiB
-  --immutable DIR     never-modified tree: refresh without a lease (repeatable)
+  --immutable DIR     never-modified tree: also refresh files that are in use (repeatable)
   --exclude DIR       skip this tree (repeatable)
   --quiet             print only the summary
 """
 import argparse, errno, fcntl, os, signal, stat, sys, time
 
 CHUNK = 4 << 20
+PIECE = 1 << 20      # per write-open when no lease can be had (see Safety)
+LOADERS = ("ld-linux", "ld-musl", "ld.so", "ld64.so")
 
 ap = argparse.ArgumentParser(add_help=False)
 ap.add_argument("dirs", nargs="*")
@@ -71,7 +91,7 @@ signal.signal(signal.SIGTERM, on_stop)
 signal.signal(signal.SIGINT, on_stop)
 signal.signal(signal.SIGIO, on_sigio)   # the default action would kill us on a lease break
 
-n = dict(seen=0, old=0, done=0, in_use=0, denied=0, changed=0, interrupted=0, errors=0)
+n = dict(seen=0, old=0, done=0, shared=0, in_use=0, denied=0, changed=0, interrupted=0, errors=0)
 b = dict(old=0, done=0)
 
 def extents(fd, size):
@@ -88,12 +108,86 @@ def extents(fd, size):
         yield start, end - start
         off = end
 
-def refresh(path, st, leased):
-    """returns the number of bytes rewritten, or a key of n naming why it was skipped"""
+def same(now, st, ctime=True):
+    """is this open file the one looked at earlier, and untouched since?"""
+    return stat.S_ISREG(now.st_mode) \
+        and (now.st_ino, now.st_dev, now.st_size, now.st_mtime_ns) == (st.st_ino, st.st_dev, st.st_size, st.st_mtime_ns) \
+        and (not ctime or now.st_ctime_ns == st.st_ctime_ns)
+
+def skip_reason(e):
+    if e.errno in (errno.ETXTBSY, errno.EBUSY):
+        return "in_use"
+    if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS, errno.ELOOP, errno.ENOTSUP):
+        return "denied"
+    if e.errno == errno.ENOENT:
+        return "changed"
+    return "errors"
+
+def warm(path):
+    """read the file's data once, read-only: slow for old data, and nobody is kept out"""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        for start, length in extents(fd, os.fstat(fd).st_size):
+            pos = start
+            while pos < start + length and not stop:
+                got = len(os.pread(fd, min(CHUNK, start + length - pos), pos))
+                if not got:
+                    break
+                pos += got
+    finally:
+        os.close(fd)
+
+def refresh_in_use(path, st):
+    """--immutable trees only: the file is open or mapped elsewhere, so no lease. Data
+    files and shared libraries are written back one piece per write-open; anything that
+    could be started as a program is left alone."""
+    name = os.path.basename(path)
+    library = name.endswith(".so") or ".so." in name
+    if name.startswith(LOADERS) or (st.st_mode & 0o111 and not library):
+        return "in_use"      # could be started as a program: see Safety
+    flags = os.O_NOFOLLOW | os.O_CLOEXEC
+    total, first = 0, True
+    rfd = os.open(path, os.O_RDONLY | flags)
+    try:
+        if not same(os.fstat(rfd), st):
+            return "changed"
+        for start, length in extents(rfd, st.st_size):
+            pos = start
+            while pos < start + length:
+                if stop:
+                    return "interrupted"
+                data = os.pread(rfd, min(PIECE, start + length - pos), pos)
+                if not data:
+                    break
+                wfd = os.open(path, os.O_WRONLY | flags)
+                try:
+                    # ctime moves with our own first write; the times are put back after
+                    # every piece, so the modification time stays comparable throughout
+                    if not same(os.fstat(wfd), st, ctime=first):
+                        return "changed"
+                    if os.pwrite(wfd, data, pos) != len(data):
+                        raise OSError(errno.EIO, "short write")
+                    os.utime(wfd, ns=(st.st_atime_ns, st.st_mtime_ns))
+                finally:
+                    os.close(wfd)
+                first = False
+                pos += len(data)
+                total += len(data)
+        n["shared"] += 1
+        return total
+    finally:
+        os.close(rfd)
+
+def refresh(path, st, leased_only):
+    """returns the number of bytes rewritten, or a key of n naming why it was skipped.
+    leased_only: outside --immutable trees, where a file in use is left alone"""
     global lease_break
     flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC
     chmodded = False
     try:
+        warm(path)
+        if stop:
+            return "interrupted"
         try:
             fd = os.open(path, flags)
         except PermissionError:
@@ -112,25 +206,23 @@ def refresh(path, st, leased):
     except NotImplementedError:
         return "denied"
     except OSError as e:
-        if e.errno in (errno.ETXTBSY, errno.EBUSY):
-            return "in_use"
-        if e.errno in (errno.EACCES, errno.EPERM, errno.EROFS, errno.ELOOP, errno.ENOTSUP):
-            return "denied"
-        if e.errno == errno.ENOENT:
-            return "changed"
-        return "errors"
+        return skip_reason(e)
     try:
         now = os.fstat(fd)
-        # the same file as the one looked at, and untouched since (the chmod above moves ctime)
-        if (now.st_ino, now.st_dev, now.st_size, now.st_mtime_ns) != (st.st_ino, st.st_dev, st.st_size, st.st_mtime_ns) \
-           or (not chmodded and now.st_ctime_ns != st.st_ctime_ns) or not stat.S_ISREG(now.st_mode):
+        # the chmod above moves ctime
+        if not same(now, st, ctime=not chmodded):
             return "changed"
-        if leased:
-            lease_break = False
-            try:
-                fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
-            except OSError as e:
-                return "in_use" if e.errno in (errno.EAGAIN, errno.EACCES) else "errors"
+        lease_break = False
+        try:
+            fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EACCES):
+                return "errors"
+            if leased_only:
+                return "in_use"
+            os.close(fd)
+            fd = -1
+            return refresh_in_use(path, st)
         total = 0
         try:
             for start, length in extents(fd, now.st_size):
@@ -138,7 +230,7 @@ def refresh(path, st, leased):
                 while pos < start + length:
                     if stop:
                         return "interrupted"
-                    if leased and (lease_break or fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_WRLCK):
+                    if lease_break or fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_WRLCK:
                         return "interrupted"
                     data = os.pread(fd, min(CHUNK, start + length - pos), pos)
                     if not data:
@@ -150,20 +242,26 @@ def refresh(path, st, leased):
                     total += written
             return total
         finally:
-            # even after a partial pass: the content is unchanged, so the old times are still right
+            # even after a partial pass: the content is unchanged, so the old times are still
+            # right. Closing gives the lease back; no unlock first (see Safety).
             try:
                 os.utime(fd, ns=(st.st_atime_ns, st.st_mtime_ns))
             except OSError:
                 pass
-            if leased:
-                try:
-                    fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_UNLCK)
-                except OSError:
-                    pass
-    except OSError:
-        return "errors"
+    except OSError as e:
+        return skip_reason(e)
     finally:
-        os.close(fd)
+        if fd >= 0:
+            os.close(fd)
+
+def pause(seconds):
+    """sleep, but notice a stop signal within half a second (a shutdown must not wait for us)"""
+    end = time.monotonic() + seconds
+    while not stop:
+        left = end - time.monotonic()
+        if left <= 0:
+            break
+        time.sleep(min(left, 0.5))
 
 def over_budget():
     if args.max_minutes and time.monotonic() - started > args.max_minutes * 60:
@@ -189,7 +287,7 @@ for top in args.dirs:
             except OSError:
                 pass
         dirnames[:] = keep
-        leased = not any((dirpath + os.sep).startswith(i) for i in immutable)
+        leased_only = not any((dirpath + os.sep).startswith(i) for i in immutable)
         for name in filenames:
             if stop or over_budget():
                 break
@@ -208,14 +306,14 @@ for top in args.dirs:
             if args.dry_run:
                 continue
             t = time.monotonic()
-            result = refresh(path, st, leased)
+            result = refresh(path, st, leased_only)
             if isinstance(result, int):
                 n["done"] += 1
                 b["done"] += result
             else:
                 n[result] += 1
             if duty < 1:
-                time.sleep(min(30.0, (time.monotonic() - t) * (1 - duty) / duty))
+                pause(min(30.0, (time.monotonic() - t) * (1 - duty) / duty))
             if not args.quiet and time.monotonic() - last_report > 30:
                 last_report = time.monotonic()
                 print(f"  {(last_report - started) / 60:5.1f} min: {n['done']} files, {b['done'] / (1 << 30):.2f} GiB rewritten, "
@@ -230,7 +328,9 @@ if args.dry_run:
     print(f"dry run: {n['seen']} files looked at, {n['old']} older than {args.older_than:g} days "
           f"({b['old'] / (1 << 30):.1f} GiB) in {mins:.1f} min")
 else:
-    print(f"{n['done']} files ({b['done'] / (1 << 30):.2f} GiB) rewritten of {n['old']} old ones in {mins:.1f} min; "
+    print(f"{n['done']} files ({b['done'] / (1 << 30):.2f} GiB) rewritten of {n['old']} old ones in {mins:.1f} min"
+          + (f" ({n['shared']} of them while in use)" if n["shared"] else "") + "; "
           f"skipped: {n['in_use']} in use, {n['denied']} not permitted, {n['changed']} changed meanwhile, "
           f"{n['interrupted']} interrupted, {n['errors']} errors"
           + ("; stopped early (signal)" if stop else "; stopped early (budget)" if over_budget() else ""))
+sys.exit(3 if stop else 0)   # 3: stopped by a signal, the pass is not complete

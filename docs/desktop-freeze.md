@@ -128,6 +128,22 @@ only 7 GB (it does 400–900 MB/s). If the experiment below does not help, the r
 hardware: a different external SSD (a clone, no repartitioning). Not the internal NVMe:
 Andreas does not want Windows and NixOS partitioned onto one drive (bad experience, 2026-12-07).
 
+### What was it waiting for? (the recorder, laptop, since 2026-12-16)
+
+`journalctl -t slow-probe --since "20:40" --until "20:50"` (add `-b -1` for the boot before).
+The service `slow-probe` (`scripts/slow-probe.py`) writes a line every 15 s while something
+is slow, and one every five minutes otherwise:
+
+```
+wait cpu 2% io 47% mem 0% | load 4.2 | free 26.8G zram 0.0G | sda read 512/s 41.8ms write 30/s 121.0ms busy 68% | cpu: code 35%, node@pagoda-monorepo 12% | disk: mysqld r3.1 w0.2
+```
+
+`wait` is the share of the last 10 s in which some task waited for CPU, disk or memory;
+`node@pagoda-monorepo` is a process named by its working directory, which tells the Claude
+sessions and repositories apart; `disk:` is MiB/s read and written per process. After a hard
+power-off the last minutes can be missing (the journal is written out every five minutes);
+a short press on power keeps them.
+
 ### Old data reads slowly (measured 2026-12-07)
 
 The same drive, the same minute, the same kind of files (16 KiB–2 MiB, read with O_DIRECT):
@@ -160,12 +176,19 @@ refresh data by itself, and reading alone does not help. Data turns slow within 
 
 `scripts/disk-refresh.py DIR…` does the rewriting: every file not written for 21 days gets
 its own bytes written back in place, times restored; only the inode change time moves, which
-marks the file as fresh for the next run. It touches a file only while holding a kernel write
-lease (nobody else has it open; anyone opening it meanwhile waits a few milliseconds while
-the tool lets go), so files in use are skipped. `--dry-run` shows how much is old, `--duty 25`
-keeps it to a quarter of the time, Ctrl+C is safe at any point. Tested on copies: content,
-size, holes, mode, links, owner, times and xattrs identical; a writer arriving mid-file waited
-4 ms and kept its change. The first `git status` in a repo afterwards re-checks the files once.
+marks the file as fresh for the next run. It first reads the file through a read-only
+descriptor (the slow part, keeps nobody out), then writes it back from memory while holding a
+kernel write lease: nobody else has the file open, and anyone who opens or starts it meanwhile
+waits the millisecond it takes. Files in use are skipped. `--dry-run` shows how much is old,
+`--duty 25` keeps it to a quarter of the time, Ctrl+C is safe at any point (exit status 3).
+Under `--immutable /nix/store` data files and shared libraries that running programs have
+mapped are rewritten too, a piece at a time; programs that are in use are left alone, because
+starting a file fails with "Text file busy" while it is open for writing. One gap remains: for
+some ten microseconds per file nothing holds a starter back (0.03–0.08 % of starts failed in
+tests that rewrote one program non-stop and started it 400 times a second; a real pass opens
+each file once). Tested on copies: content, size, holes, mode, links, owner, times and xattrs
+identical; a writer arriving mid-file waited 4 ms and kept its change. The first `git status`
+in a repo afterwards re-checks the files once.
 
 State on 2026-12-07: the first pass, over `~/.cache/yarn`, rewrote 5.10 million files
 (63.2 GiB) in 300 minutes at `--duty 25` and nice 19, the disk about 9 % busy; nothing
@@ -181,10 +204,45 @@ Still old: `~/dev/pagoda-monorepo` (14.4 of 20.2 GiB) and `~/dev/proasync-monore
 folder (5.9 GiB) and leftovers in pagoda's `.git/subtree-cache` (3.9 GiB in 1.03 million
 files: one folder per `git subtree` run, never reused). The whole disk holds 244 GB in 12.9
 million files.
-**Not set up yet:** the system side (`/nix/store`, `/var`, root-owned files: needs root, and
-`--immutable /nix/store` with the store remounted read-write in a private mount namespace)
-and a timer that repeats it. Not shown either: that old data is what makes the slow phases
-after a cold boot.
+
+**The system side, 2026-12-16.** System files written in November read at 18–20 MB/s (p90
+17 ms, p99 84–92 ms; `scripts/disk-read-age.py /nix/store`), December's at 120–130 MB/s, and
+the same sample read the same 25 minutes later, so this is no warm-up effect. Age is not the
+whole story (store files from October and home files from June–September read fast that
+evening), but what is slow stays slow until rewritten. Every boot reads the system from that
+data. The same services, seconds to start at boot:
+
+| Boot | home-manager | httpd | mysql | docker | postgresql |
+| --- | --- | --- | --- | --- | --- |
+| 2026-10-29 | 3.7 | 2.6 | 2.1 | 6.2 | 0.8 |
+| 2026-11-12 | 3.1 | 2.3 | 2.4 | 3.2 | 0.5 |
+| 2026-11-25 | 6.6 | 2.7 | 2.6 | 4.9 | 1.2 |
+| 2026-12-05 | 17.7 | 14.5 | 11.8 | 18.4 | 4.1 |
+| 2026-12-16 morning | 28.9 | 25.4 | 21.1 | 34.7 | 13.4 |
+| 2026-12-16 20:49 | 35.0 | 30.2 | 22.5 | 46.7 | 11.3 |
+
+In the first six minutes of that last boot the disk answered 56,000 reads in 42 ms on average
+(normal: under 1 ms) and programs waited for it half the time. Andreas does not notice the
+services (they start behind the login screen); he notices the minutes after login.
+
+Since 2026-12-16 the laptop runs the refresh itself (`hosts/proasync-laptop/configuration.nix`,
+service `disk-refresh`): half an hour after a boot, at most one complete pass in six days,
+the store first (`--immutable /nix/store`, writable in the service's own mount namespace
+only), then the rest of the disk, a quarter of the time each. Before it touches anything it
+rewrites one small package and has Nix compare it with its recorded hash.
+
+```sh
+sudo systemctl start --no-block disk-refresh    # now instead of 30 min after the boot
+journalctl -fu disk-refresh                     # progress, one line every 30 s
+sudo systemctl stop disk-refresh                # safe at any moment; continues after the next boot
+nix store verify --all --no-trust               # afterwards: every store path against its hash
+```
+
+Not covered: a program's own file while the program runs (Chrome, VS Code, the daemons: they
+are refreshed in a pass during which they happen not to run, or replaced by the next update),
+and files a database holds open. Not shown yet: that this is what makes the slow spells after
+a boot. To judge it, compare the table above and the first minutes' `slow-probe` lines with a
+boot after the first complete pass.
 
 In a slow phase every synchronous write takes 20–50 ms instead of under 1 ms, so whatever
 commits often suffers most. Since 2026-12-07 the weekly Nix garbage collection waits 20
@@ -327,6 +385,7 @@ one run: `PICOM_LOG_LEVEL=debug ~/.config/awesome/scripts/picom-restart.sh`.
 | 2026-12-07 09:46–09:57 (laptop, Awesome, a Monday) | Incredibly slow from boot for about 11 minutes, then normal. | **USB-SSD slow phase again, with the weekly Nix garbage collection running into it.** No USB/I/O errors, filesystem clean, memory free. I/O pressure "full" 28 % over 5 minutes; writes since boot averaged 54 ms. `nix-gc.service` started 13 s after boot (persistent weekly timer) and took **11 min 10 s** for 14,808 store paths (13.4 GiB); on 2026-11-16 13,141 paths took 48 s. Its deletions stalled for whole minutes (09:48–09:49: 70 a minute; none at all in 09:51 and 09:53), then 6,505 in the one minute 09:56 and it was done: the disk recovered by itself and the collection finished at once. By 09:58 writes were at 0 ms. Docker took 30 s to start (median 5 s). Change: the collection now waits 20 minutes (see the slow-disk section). The disk's slow phase itself is not fixed. |
 | 2026-12-07 13:31–13:46, then from 14:18 (laptop, Awesome) | Unusually slow again after hours of use; a VS Code window took minutes to open. | **Two jobs from other Claude sessions, one after the other.** 13:31–13:46: the pagoda session ran a full `yarn install` into a new git worktree (195,000 files, 2.5 GB, "Done in 885.71s") together with `tsc` and vitest; I/O pressure "full" 65 % over 5 minutes, the disk 81 % busy at 9 MB/s, reads 30 ms and writes 42 ms each; normal within seconds of the install ending. From 14:18: `trav backtest --workers 10` in proasync-gambling (CPU, as on 2026-12-01), reniced to 19 at 14:41. In between, my own disk tests added a few minutes of load. Finding of the day: this SSD reads old data several times more slowly than new data (see "Old data reads slowly"). |
 | 2026-12-10 08:34 and 12:25 (laptop, Awesome) | Locked out: the lock screen came up by itself and refused the password (five tries 08:51–08:56), ended with the power key. Andreas reports several such restarts; the log shows this one. | **xss-lock locked whenever the screens turned off.** `xset s off` only stops X's idle timer; when DPMS powers the screens down after 10 min the X server force-activates the screensaver, and xss-lock runs the locker on that. Log: i3lock started 08:34:50, ten minutes after login. Shown on the live session with a stand-in locker (a script writing a file): `xset dpms force off` started it within 0.1 s, screensaver timeout 0. Fix: xss-lock no longer runs; the power menu calls `scripts/lock.sh` itself. Why the password failed is **not known** (pam_unix: wrong password). The log has failed tries on five days since October, 1–2 each before this one (a lock opened at the first try leaves no trace); candidates: the key that wakes the screen lands in the field, or the session layout differs from the login screen's. **2026-12-14:** the password lock is gone altogether; k gives a black screen without a password (section above). |
+| 2026-12-16 20:15–21:05 (laptop, Awesome) | Froze completely about half an hour after a cold boot (power key 20:49), then extremely slow after the restart, locking up now and then. Fine for a long time before, and that morning. | **Not explained in full.** Measured after the restart: 56,000 reads at 42 ms on average in the first six minutes, programs waiting for the disk half the time, calm from about 21:05; system files from November read at 18–20 MB/s (see "The system side"). The boot itself was like the morning's (same service start times), and the log holds nothing about the freeze at 20:43–20:49: no kernel message, no memory shortage, a clean 8-second shutdown. Two things made the minutes after 20:57 worse: my own read test, and at 21:03 a `turbo run test` from the pagoda session (load 20, tasks waiting for CPU 67 % of the time). Done: `disk-refresh` service for the system side, and the `slow-probe` recorder so that the next one can be read off. |
 | 2026-10-19 to 21 (work-desktop, SomeWM) | Very slow after the screens woke; windows piled up on one monitor. | **The monitors drop out when they sleep** (DP and HDMI, several times a day): Wayland removes the screen and moves its windows. Each return added another now-playing widget timer for the dead screen: ~66 after a few days, ~33 `playerctl` a second. Fixed: the timer stops with its screen (theme.lua), screen-restore.lua moves windows back. |
 | 2026-10-23 ~09:09 (work-desktop, SomeWM) | Coming back in the morning, moving the mouse: session gone, back at the login screen, every window closed. | **SomeWM crashed** (SIGABRT) while wlroots removed DVI-D-1, which had disconnected as the monitors woke: `wlr_output_finish: Assertion wl_list_empty(&output->events.bind.listener_list)` (a SomeWM bug, not fixed in newer release/1.4 commits). Fix: the monitor ports are forced connected (`video=…:e` in `hosts/work-desktop/configuration.nix`), so monitors no longer drop out. |
 | 2026-11-04 and 11-06 (work-desktop, SomeWM) | After the screens had been off (no sleep or hibernation), the middle monitor stayed black; the other two woke. | **Side effect of the forced ports**: a forced DisplayPort port sends a sleeping monitor nothing (see "One monitor stays black" above). Mode set, monitor power button, amdgpu `trigger_hotplug` and replugging the adapter did not help; a reboot did. Fix: idle screen-off leaves DP-1 on. |
