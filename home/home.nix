@@ -130,7 +130,9 @@ in
     gh
     awscli2
     ngrok
-    postman     # API client (unfree; downloaded from Postman, not in the binary cache)
+    # API client (unfree; downloaded from Postman, not in the binary cache).
+    # Wrapped: garbled window under Wayland otherwise, see home/packages/postman.nix.
+    (callPackage ./packages/postman.nix { })
     # Shopify CLI (`shopify app deploy -c dev`, `shopify app dev -c dev`) for
     # pagoda's apps/shopify-app. Bundles its own Node; ignore its "npm install -g
     # @shopify/cli@latest" upgrade hint — global npm installs can't write to the store.
